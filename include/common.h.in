@@ -9,6 +9,9 @@
 
 #define @HAVE_BLADERF@
 
+// Airspy native capture
+#define @HAVE_AIRSPY@
+
 // This is filled in by cmake
 #define MAJOR_VERSION @CellSearch_MAJOR_VERSION@
 #define MINOR_VERSION @CellSearch_MINOR_VERSION@

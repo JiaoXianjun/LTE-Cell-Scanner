@@ -4,13 +4,24 @@
 - OpenCL accelerated
 - Full Receiver algorithm for LTE 100 RB downlink (Matlab and GNU Octave scripts)
   - from IQ sample to PDSCH output and RRC SIB messages
-- Support HackRF, rtlsdr, BladeRF
+- Support HackRF, rtlsdr, BladeRF, Airspy R2/Mini (native)
 - USRP: Only with Matlab and GNU Octave
 
 (It has gone too far away from the Evrytania/LTE-Cell-Scanner since the time I had less FOSS experience, so let's keep my ugly work here and not ruine the original.)
 
 ## Build
-You might need to install some [libs](prepare-lib.md) before build.
+
+On Ubuntu/Debian, the recommended dependency set is:
+
+```
+sudo apt-get update
+sudo apt-get install -y build-essential cmake pkg-config \
+  libboost-all-dev libitpp-dev libfftw3-dev libblas-dev liblapack-dev \
+  librtlsdr-dev libncurses-dev libairspy-dev libsamplerate0-dev
+```
+
+(`libairspy-dev` and `libsamplerate0-dev` are only needed for the Airspy
+backend. For other distributions see [prepare-lib.md](prepare-lib.md).)
 ```
 mkdir build
 cd build
@@ -21,6 +32,7 @@ By default above builds for rtlsdr. Following arguments could be added at the en
 ```
 -DUSE_BLADERF=1   -- build for BladeRF
 -DUSE_HACKRF=1    -- build for HackRF
+-DUSE_AIRSPY=1    -- build for Airspy R2/Mini (needs libairspy + libsamplerate)
 -DUSE_OPENCL=0    -- disable OpenCL (See notes in later chapter)
 ```
 ## Usage
@@ -87,6 +99,55 @@ Calling asn1c decoder (../asn1_test/LTE-BCCH-DL-SCH-decode/progname) for BCCH-DL
                                                 <numberOfRA-Preambles><n52/></numberOfRA-Preambles>
 ...
 ```
+### Airspy R2/Mini
+
+Build with `-DUSE_AIRSPY=1` after installing `libairspy-dev` and
+`libsamplerate0-dev`. Capture and search natively:
+
+```
+./src/CellSearch --airspy 0x637862DC2E490BD7 -s 751e6
+```
+
+Without a serial, the first Airspy is used (like the RTL-SDR default):
+
+```
+./src/CellSearch --airspy -s 751e6
+```
+
+(`--airspy=0x...` also selects a specific unit.)
+
+`LTE-Tracker` supports the same native capture, with `-f` for the frequency:
+
+```
+./src/LTE-Tracker --airspy -f 751e6
+```
+
+The Airspy runs at its highest native rate (6 MS/s Mini, 10 MS/s R2), is
+resampled internally to 1.92 MS/s, and searched. At the end CellSearch prints:
+
+```
+PPM correction: +0.051 ppm    PPB correction: +51 ppb
+```
+
+- **PPM** — for SDRs/apps that take a ppm setting (rtlsdr, HackRF, SoapySDR apps).
+- **PPB** — for `airspy_calibrate`. Add the delta to the stored value, then write
+  the absolute value, and power-cycle:
+
+```
+airspy_calibrate -r          # current, e.g. -3768 ppb
+airspy_calibrate -w -3717    # current + PPB delta
+```
+
+The conversion from the raw CellSearch fields:
+
+```
+ppb = 1e9 * (1 - CrystalCorrectionFactor)
+    = -1e9 * residual_Hz / centre_Hz
+```
+
+Tested on Airspy Mini (6 MS/s) and R2 (10 MS/s) at 751/739 MHz. The R2 path
+uses the best-quality resampler for the steeper 10 MS/s -> 1.92 MS/s decimation.
+
 ## Advanced topics
 For CellSearch/LTE-Tracker, "-h" can always be used to display available arguments.
 ### Gain setting
