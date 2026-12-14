@@ -1,4 +1,7 @@
-CMAKE_MINIMUM_REQUIRED( VERSION 2.8.4 )
+# CMake 4.x removed compatibility with projects requiring < 3.5, so ask for
+# a version that exists on both older (Mint 22 / CMake 3.28) and newer
+# (Ubuntu 26.04 / CMake 4.2) distributions.
+CMAKE_MINIMUM_REQUIRED( VERSION 3.10 )
 # allow more human readable "if then else" constructs
 #SET( CMAKE_ALLOW_LOOSE_LOOP_CONSTRUCTS TRUE )
 
@@ -59,7 +62,13 @@ if (OPENMP_FOUND)
   set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${OpenMP_C_FLAGS}")
   set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${OpenMP_CXX_FLAGS}")
 endif()
-FIND_PACKAGE( Boost COMPONENTS thread system REQUIRED )
+# Use Boost's own CMake package config when available.  CMake 4.x no longer
+# ships the FindBoost module (policy CMP0167); Boost.System has been
+# header-only since 1.69, so only Boost.Thread needs to be requested.
+IF (POLICY CMP0167)
+  CMAKE_POLICY( SET CMP0167 NEW )
+ENDIF ()
+FIND_PACKAGE( Boost COMPONENTS thread REQUIRED )
 INCLUDE_DIRECTORIES("${Boost_INCLUDE_DIRS}")
 FIND_PACKAGE( ITPP REQUIRED )
 INCLUDE_DIRECTORIES("${ITPP_INCLUDE_DIR}")
@@ -115,17 +124,44 @@ ELSE (USE_BLADERF MATCHES 1)
 
 ENDIF (USE_BLADERF MATCHES 1)
 
-IF (USE_AIRSPY MATCHES 1)
-  FIND_PACKAGE(PkgConfig REQUIRED)
-  pkg_check_modules(AIRSPY REQUIRED libairspy)
-  pkg_check_modules(SAMPLERATE REQUIRED samplerate)
-  IF (AIRSPY_FOUND AND SAMPLERATE_FOUND)
-    MESSAGE(STATUS "Found AIRSPY: ${AIRSPY_LIBRARIES}; SAMPLERATE: ${SAMPLERATE_LIBRARIES}")
-    INCLUDE_DIRECTORIES(${AIRSPY_INCLUDE_DIRS} ${SAMPLERATE_INCLUDE_DIRS})
-    LINK_DIRECTORIES(${AIRSPY_LIBRARY_DIRS} ${SAMPLERATE_LIBRARY_DIRS})
-    SET( HAVE_AIRSPY "HAVE_AIRSPY")
+# Airspy support is enabled by default and detected automatically.  Use
+# -DUSE_AIRSPY=0 to leave it out, or -DUSE_AIRSPY=1 to make missing
+# libairspy/libsamplerate a configure error instead of a silent skip.
+IF (NOT DEFINED USE_AIRSPY)
+  SET( USE_AIRSPY "AUTO" )
+ENDIF ()
+
+IF (USE_AIRSPY)
+  IF (USE_AIRSPY STREQUAL "AUTO")
+    SET( _AIRSPY_REQUIRED FALSE )
+  ELSE ()
+    SET( _AIRSPY_REQUIRED TRUE )
   ENDIF ()
-ENDIF (USE_AIRSPY MATCHES 1)
+
+  FIND_PACKAGE( PkgConfig QUIET )
+  IF (NOT PKG_CONFIG_FOUND)
+    IF (_AIRSPY_REQUIRED)
+      MESSAGE( FATAL_ERROR "USE_AIRSPY is enabled but pkg-config was not found" )
+    ENDIF ()
+  ELSE ()
+    IF (_AIRSPY_REQUIRED)
+      pkg_check_modules( AIRSPY REQUIRED libairspy )
+      pkg_check_modules( SAMPLERATE REQUIRED samplerate )
+    ELSE ()
+      pkg_check_modules( AIRSPY libairspy )
+      pkg_check_modules( SAMPLERATE samplerate )
+    ENDIF ()
+
+    IF (AIRSPY_FOUND AND SAMPLERATE_FOUND)
+      MESSAGE(STATUS "Found AIRSPY: ${AIRSPY_LIBRARIES}; SAMPLERATE: ${SAMPLERATE_LIBRARIES}")
+      INCLUDE_DIRECTORIES(${AIRSPY_INCLUDE_DIRS} ${SAMPLERATE_INCLUDE_DIRS})
+      LINK_DIRECTORIES(${AIRSPY_LIBRARY_DIRS} ${SAMPLERATE_LIBRARY_DIRS})
+      SET( HAVE_AIRSPY "HAVE_AIRSPY")
+    ELSE ()
+      MESSAGE(STATUS "Airspy libraries not found - building without Airspy support")
+    ENDIF ()
+  ENDIF ()
+ENDIF (USE_AIRSPY)
 
 FIND_PACKAGE( Curses REQUIRED )
 INCLUDE_DIRECTORIES("${CURSES_INCLUDE_DIR}")

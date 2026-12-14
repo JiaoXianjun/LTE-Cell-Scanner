@@ -16,23 +16,39 @@ On Ubuntu/Debian, the recommended dependency set is:
 ```
 sudo apt-get update
 sudo apt-get install -y build-essential cmake pkg-config \
-  libboost-all-dev libitpp-dev libfftw3-dev libblas-dev liblapack-dev \
-  librtlsdr-dev libncurses-dev libairspy-dev libsamplerate0-dev
+  libboost-dev libboost-thread-dev libitpp-dev libfftw3-dev \
+  libblas-dev liblapack-dev librtlsdr-dev libncurses-dev \
+  libairspy-dev libsamplerate0-dev
 ```
 
 (`libairspy-dev` and `libsamplerate0-dev` are only needed for the Airspy
 backend. For other distributions see [prepare-lib.md](prepare-lib.md).)
+
 ```
 mkdir build
 cd build
 cmake ../
 make
 ```
-By default above builds for rtlsdr. Following arguments could be added at the end of cmake command for different hardwares and options. 
+
+Build on the machine that will run the binary. Binaries are not portable
+between distributions: for example Mint 22 / Ubuntu 24.04 provide
+`librtlsdr.so.2`, while Ubuntu 26.04 provides `librtlsdr.so.0`, and a binary
+linked against the newer glibc will not start on an older release.
+
+The build supports both CMake 3.x (Mint 22) and CMake 4.x (Ubuntu 26.04);
+Boost is located through its own CMake package config, so `libboost-system-dev`
+is not required (Boost.System is header-only).
+
+By default above builds for RTL-SDR and includes Airspy R2/Mini support
+automatically when `libairspy` and `libsamplerate` are installed. To change
+that, following arguments could be added at the end of cmake command for
+different hardwares and options.
 ```
 -DUSE_BLADERF=1   -- build for BladeRF
 -DUSE_HACKRF=1    -- build for HackRF
--DUSE_AIRSPY=1    -- build for Airspy R2/Mini (needs libairspy + libsamplerate)
+-DUSE_AIRSPY=0    -- build without Airspy support
+-DUSE_AIRSPY=1    -- require Airspy support (fail if libairspy/libsamplerate are missing)
 -DUSE_OPENCL=0    -- disable OpenCL (See notes in later chapter)
 ```
 ## Usage
@@ -101,8 +117,9 @@ Calling asn1c decoder (../asn1_test/LTE-BCCH-DL-SCH-decode/progname) for BCCH-DL
 ```
 ### Airspy R2/Mini
 
-Build with `-DUSE_AIRSPY=1` after installing `libairspy-dev` and
-`libsamplerate0-dev`. Capture and search natively:
+Install `libairspy-dev` and `libsamplerate0-dev`; Airspy support is then
+detected and built automatically (use `-DUSE_AIRSPY=1` to make it mandatory).
+Capture and search natively:
 
 ```
 ./src/CellSearch --airspy 0x637862DC2E490BD7 -s 751e6
