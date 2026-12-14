@@ -44,6 +44,13 @@
 
 #include "common.h"
 
+#ifdef HAVE_AIRSPY
+#include "airspy_capture.h"
+#include <cctype>
+static char airspy_serial[128] = {0};
+static bool airspy_enabled = false;
+#endif
+
 #ifdef HAVE_RTLSDR
 #include "rtl-sdr.h"
 #endif // HAVE_RTLSDR
@@ -148,6 +155,9 @@ void print_usage() {
   cout << "      save captured data in the bin file. (only supports single frequency scanning)" << endl;
   cout << "    -y --loadbin" << endl;
   cout << "      used data in captured bin file. (only supports single frequency scanning)" << endl;
+  cout << "  Airspy (R2/Mini) options:" << endl;
+  cout << "    -A --airspy [SERIAL]" << endl;
+  cout << "      capture natively from an Airspy; first device if SERIAL omitted (requires -f <freq>)" << endl;
   // Hidden option...
   //cout << "    -x --expert" << endl;
   //cout << "      enable expert mode display" << endl;
@@ -261,11 +271,12 @@ void parse_commandline(
       {"g7",           required_argument, 0, '7'},
       {"g8",           required_argument, 0, '8'},
       {"g9",           required_argument, 0, '9'},
+      {"airspy",       optional_argument, 0, 'A'},
       {0, 0, 0, 0}
     };
     /* getopt_long stores the option index here. */
     int option_index = 0;
-    int c = getopt_long (argc, argv, "hvbf:m:tp:c:i:a:g:j:w:u:xz:y:l:rd:sn:1:2:3:4:5:6:7:8:9:",
+    int c = getopt_long (argc, argv, "hvbf:m:tp:c:i:a:g:j:w:u:xz:y:l:rd:sn:1:2:3:4:5:6:7:8:9:A::",
                      long_options, &option_index);
 
     /* Detect the end of the options. */
@@ -472,6 +483,15 @@ void parse_commandline(
           ABORT(-1);
         }
         break;
+#ifdef HAVE_AIRSPY
+      case 'A':
+        airspy_enabled = true;
+        if (optarg) {
+          strncpy(airspy_serial, optarg, sizeof(airspy_serial)-1);
+          airspy_serial[sizeof(airspy_serial)-1] = 0;
+        }
+        break;
+#endif
       case '?':
         /* getopt_long already printed an error message. */
         ABORT(-1);
@@ -479,6 +499,18 @@ void parse_commandline(
         ABORT(-1);
     }
   }
+
+#ifdef HAVE_AIRSPY
+  // With optional_argument, "--airspy 0x..." leaves the serial as a non-option.
+  if (airspy_enabled && airspy_serial[0] == 0 && optind < argc) {
+    const char *t = argv[optind];
+    if (strstr(t, "SN:") || strchr(t, ':') || isxdigit((unsigned char)t[0])) {
+      strncpy(airspy_serial, t, sizeof(airspy_serial) - 1);
+      airspy_serial[sizeof(airspy_serial) - 1] = 0;
+      optind++;
+    }
+  }
+#endif
 
   // Error if extra arguments are found on the command line
   if (optind<argc) {
@@ -1475,6 +1507,25 @@ int main(
   int16 gain;
   // Get search parameters from the user
   parse_commandline(argc,argv,fc_requested,ppm,correction,device_index,expert_mode,use_recorded_data,filename,repeat,drop_secs,rtl_sdr_format,noise_power,initial_sampling_carrier_twist,record_bin_filename,load_bin_filename,opencl_platform,opencl_device,filter_workitem,xcorr_workitem,num_reserve,gain);
+
+#ifdef HAVE_AIRSPY
+  if (airspy_enabled) {
+    if (fc_requested == 9999e6) {
+      cerr << "Error: --airspy requires -f <frequency>" << endl;
+      ABORT(-1);
+    }
+    char airspy_tmp[256];
+    snprintf(airspy_tmp, sizeof(airspy_tmp), "/tmp/airspy_tracker_%d.bin", (int)getpid());
+    if (airspy_capture_to_bin(airspy_serial, fc_requested, 0, 14, 15, 8, 2.0, airspy_tmp) != 0) {
+      cerr << "Error: Airspy capture failed." << endl;
+      ABORT(-1);
+    }
+    strncpy(load_bin_filename, airspy_tmp, sizeof(load_bin_filename) - 1);
+    load_bin_filename[sizeof(load_bin_filename) - 1] = 0;
+    use_recorded_data = false;
+    cout << "Airspy capture ready: " << load_bin_filename << endl;
+  }
+#endif
 
   // Open the USB device.
   dev_type_t::dev_type_t dev_use = dev_type_t::UNKNOWN;

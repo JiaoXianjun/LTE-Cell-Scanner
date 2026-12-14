@@ -37,6 +37,14 @@
 
 #include "common.h"
 
+#ifdef HAVE_AIRSPY
+#include "airspy_capture.h"
+#include <unistd.h>
+#include <cctype>
+static char airspy_serial[128] = {0};
+static bool airspy_enabled = false;
+#endif
+
 #ifdef HAVE_RTLSDR
 #include "rtl-sdr.h"
 #endif
@@ -133,7 +141,10 @@ void print_usage() {
   cout << "    -l --load" << endl;
   cout << "      used data in capbuf_XXXX.it files instead of live data" << endl;
   cout << "    -d --data-dir dir" << endl;
-  cout << "      directory where capbuf_XXXX.it files are located" << endl << endl;
+  cout << "      directory where capbuf_XXXX.it files are located" << endl;
+  cout << "  Airspy (R2/Mini) options:" << endl;
+  cout << "    -A --airspy [SERIAL]" << endl;
+  cout << "      capture natively from an Airspy and search; first device if SERIAL omitted (requires -s <freq>)" << endl << endl;
   cout << "'c' is the correction factor to apply and indicates that if the desired" << endl;
   cout << "center frequency is fc, the RTL-SDR dongle should be instructed to tune" << endl;
   cout << "to freqency fc*c so that its true frequency shall be fc. Default: 1.0" << endl << endl;
@@ -225,11 +236,12 @@ void parse_commandline(
       {"num-reserve", required_argument, 0, 'm'},
       {"num-loop", required_argument, 0, 'k'},
       {"offset-tuning", no_argument, 0, 'o'},
+      {"airspy",       optional_argument, 0, 'A'},
       {0, 0, 0, 0}
     };
     /* getopt_long stores the option index here. */
     int option_index = 0;
-    int c = getopt_long (argc, argv, "hvbs:e:n:tp:c:z:y:rld:i:a:g:j:w:u:m:k:o",
+    int c = getopt_long (argc, argv, "hvbs:e:n:tp:c:z:y:rld:i:a:g:j:w:u:m:k:oA::",
                      long_options, &option_index);
 
     /* Detect the end of the options. */
@@ -374,6 +386,15 @@ void parse_commandline(
       case 'o':
         offset_tuning=true;
         break;
+#ifdef HAVE_AIRSPY
+      case 'A':
+        airspy_enabled = true;
+        if (optarg) {
+          strncpy(airspy_serial, optarg, sizeof(airspy_serial)-1);
+          airspy_serial[sizeof(airspy_serial)-1] = 0;
+        }
+        break;
+#endif
       case '?':
         /* getopt_long already printed an error message. */
         ABORT(-1);
@@ -381,6 +402,19 @@ void parse_commandline(
         ABORT(-1);
     }
   }
+
+#ifdef HAVE_AIRSPY
+  // With optional_argument, "--airspy 0x..." leaves the serial as a non-option
+  // token. Consume it so that both "--airspy 0x..." and bare "--airspy" work.
+  if (airspy_enabled && airspy_serial[0] == 0 && optind < argc) {
+    const char *t = argv[optind];
+    if (strstr(t, "SN:") || strchr(t, ':') || isxdigit((unsigned char)t[0])) {
+      strncpy(airspy_serial, t, sizeof(airspy_serial) - 1);
+      airspy_serial[sizeof(airspy_serial) - 1] = 0;
+      optind++;
+    }
+  }
+#endif
 
   // Error if extra arguments are found on the command line
   if (optind < argc) {
@@ -944,6 +978,25 @@ int main(
   // Get search parameters from user
   parse_commandline(argc,argv,freq_start,freq_end,num_try,sampling_carrier_twist,ppm,correction,save_cap,use_recorded_data,data_dir,device_index, record_bin_filename, load_bin_filename,opencl_platform,opencl_device,filter_workitem,xcorr_workitem,num_reserve,num_loop,gain,offset_tuning);
 
+#ifdef HAVE_AIRSPY
+  if (airspy_enabled) {
+    if (freq_start == 9999e6) {
+      cerr << "Error: --airspy requires -s <downlink frequency>" << endl;
+      ABORT(-1);
+    }
+    char airspy_tmp[256];
+    snprintf(airspy_tmp, sizeof(airspy_tmp), "/tmp/airspy_cellsearch_%d.bin", (int)getpid());
+    if (airspy_capture_to_bin(airspy_serial, freq_start, 0, 14, 15, 8, 2.0, airspy_tmp) != 0) {
+      cerr << "Error: Airspy capture failed." << endl;
+      ABORT(-1);
+    }
+    strncpy(load_bin_filename, airspy_tmp, sizeof(load_bin_filename) - 1);
+    load_bin_filename[sizeof(load_bin_filename) - 1] = 0;
+    use_recorded_data = false;
+    cout << "Airspy capture ready: " << load_bin_filename << endl;
+  }
+#endif
+
   // Open the USB device (if necessary).
   dev_type_t::dev_type_t dev_use = dev_type_t::UNKNOWN;
   rtlsdr_device * rtlsdr_dev=NULL;
@@ -1493,6 +1546,25 @@ int main(
       cout << ss.str() << endl;
 
       ++it;
+    }
+
+    // Print a simplified correction for the strongest detected cell.
+    {
+      list<Cell>::iterator best = cells_final.begin();
+      for (list<Cell>::iterator jt = cells_final.begin(); jt != cells_final.end(); ++jt)
+        if ((*jt).pss_pow > (*best).pss_pow) best = jt;
+
+      const double true_location = (*best).fc_programmed;
+      const double crystal_freq_actual = (*best).fc_programmed - (*best).freq_superfine;
+      const double correction_new = correction * (true_location / crystal_freq_actual);
+      const double ppm_adj = 1e6 * (1.0 - correction_new);
+      const double ppb_adj = ppm_adj * 1000.0;
+
+      stringstream adj;
+      adj << "PPM correction: " << showpos << fixed << setprecision(3) << ppm_adj
+          << noshowpos << " ppm    PPB correction: " << showpos << setprecision(0) << ppb_adj
+          << noshowpos << " ppb";
+      cout << adj.str() << endl;
     }
   }
 
